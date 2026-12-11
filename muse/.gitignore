@@ -1,0 +1,3 @@
+# Log hasil analisis (dibuat otomatis oleh muse/analyze-safe.sh).
+# Jangan di-commit: berisi hasil analisis lokal yang bisa besar.
+logs/
