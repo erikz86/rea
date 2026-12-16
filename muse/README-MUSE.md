@@ -1,10 +1,8 @@
-# Seksi README untuk Agen Muse — USULAN (belum digabung ke README.md)
+# Untuk Agen Muse (Fork REA)
 
-> File ini adalah USULAN tambahan untuk README.md upstream. Belum
-> digabung karena penggabungan butuh perintah git di dalam clone yang
-> saat ini ditahan oleh pemeriksaan keamanan. Isi di bawah ini siap
-> ditempel ke README.md (di bawah quick start upstream) sesudah
-> disetujui.
+> Lapisan adaptasi Muse di folder `muse/`. Kode upstream tidak diubah.
+> Keamanan agen: [`KEAMANAN-AGEN.md`](KEAMANAN-AGEN.md) — wajib dibaca
+> sebelum menganalisis target apa pun.
 
 ---
 
@@ -39,11 +37,38 @@ Panduan lengkap (Bahasa Indonesia, umum + spesifik):
 Contoh yang terbukti jalan: [`muse/contoh-smoke-test/`](muse/contoh-smoke-test/)
 (binary C kecil, 25 prosedur, decompile 19/19, failed 0).
 
-### Batas yang terbukti
+Jalur aman satu perintah (snapshot + doctor + list + decompile +
+validasi manifest): `./muse/analyze-safe.sh <target>`. Pemulihan:
+`./muse/recovery.sh help`. Quality gate laporan:
+`./muse/validate-report.sh <laporan.md>`. Inventaris bundle JS
+minified tanpa eksekusi: `python3 muse/bundle-scan.py <bundle.js>`.
+
+### Status kemampuan (smoke test 16 Des 2026)
+
+**PASTI (terbukti di mesin ini, REA 7.0.0 + Ghidra 12.2 + JDK 25):**
+
+- Binary C kecil normal: `list-procedures` menemukan
+  add_numbers/multiply_by_magic/classify_score/main.
+- Binary C kecil **stripped** buatan sendiri (14.472 byte) lewat
+  `analyze-safe.sh`: coverage 21/21, decompile written 15,
+  failed 0, external 6, verdict LULUS.
+- Bundle JS minified contoh buatan sendiri (44.597 byte, 1 baris):
+  `bundle-scan.py` menemukan 300/300 path `/api/...`, 300 fetch,
+  300 fungsi, 300 arrow function, URL dan string penanda — akurat
+  terhadap isi yang dibuat, lengkap dengan offset untuk verifikasi.
+
+**DUGAAN:**
+
+- Binary stripped ukuran menengah berperilaku mirip contoh kecil;
+  belum diuji di atas ~15 KB.
+
+**BELUM DIKONFIRMASI / batas terbukti:**
 
 - Satu file bundle JavaScript minified besar (5,8 MB): hasil semantik
-  hampir kosong — audit manual lebih banyak menghasilkan.
-- Binary besar/stripped: belum teruji, jangan ekstrapolasi.
+  REA hampir kosong — pakai `bundle-scan.py` sebagai peta awal +
+  audit manual, jangan jadikan REA satu-satunya alat di sini.
+- Binary besar (MB-an) dan stripped besar: belum teruji, jangan
+  ekstrapolasi dari smoke test kecil.
 - JDK 21 ditolak provider Ghidra — wajib JDK 25. Hopper berbayar —
   jangan diinstal tanpa perintah eksplisit.
 
