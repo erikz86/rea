@@ -396,6 +396,22 @@ to improve the code or docs.
 See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup and checks. See the
 [testing guide](docs/development/testing.md) for verification lanes.
 
+## Fork adaptation for Muse agents (muse/)
+
+This fork adds an agent adaptation layer in [`muse/`](muse/) without
+changing upstream code: an Indonesian guide
+([`muse/PANDUAN.md`](muse/PANDUAN.md)), an agent skill
+([`muse/SKILL.md`](muse/SKILL.md)), a mandatory agent-safety guide
+([`muse/KEAMANAN-AGEN.md`](muse/KEAMANAN-AGEN.md) — untrusted targets,
+never execute the target, snapshot first, redact secrets), a safe
+one-command analysis wrapper (`./muse/analyze-safe.sh <target>`),
+recovery and report-validation helpers (`muse/recovery.sh`,
+`muse/validate-report.sh`), and a static minified-bundle inventory
+tool (`python3 muse/bundle-scan.py <bundle.js>`, JSON with offsets,
+no execution). Verified capability status and limits:
+[`muse/README-MUSE.md`](muse/README-MUSE.md). Full inventory of fork
+additions: [`ADAPTASI-MUSE.md`](ADAPTASI-MUSE.md).
+
 ## Disclaimer
 
 See [DISCLAIMER.md](DISCLAIMER.md) for responsible-use guidance.
