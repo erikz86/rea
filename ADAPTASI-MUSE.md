@@ -2,8 +2,9 @@
 
 > Fork dari https://github.com/morluto/rea (lisensi MIT, atribusi tetap).
 > Repo fork: https://github.com/erikz86/rea (publik).
-> Kode upstream TIDAK diubah — semua tambahan ada di folder `muse/`
-> (dan file ini). Total tambahan: 7 file, 22.489 byte.
+> Kode upstream TIDAK diubah — semua tambahan ada di folder `muse/`,
+> file ini, dan satu seksi penunjuk di `README.md`.
+> Total tambahan terdaftar: 13 file, 65720 byte (di luar file ini).
 
 ## Apa ini
 
@@ -11,26 +12,43 @@ REA (Reverse Engineer Anything) adalah alat open-source untuk membongkar
 cara kerja aplikasi tanpa kode sumbernya. Fork ini menambah lapisan
 adaptasi supaya **agen Muse** bisa memakai REA lewat perintah CLI
 (Muse tidak punya sambungan MCP langsung ke REA), dengan alur kerja
-yang sudah terverifikasi, panduan Bahasa Indonesia, dan aturan pakai
-defensif (belajar + audit + lapor resmi — bukan merusak).
+yang sudah terverifikasi, panduan Bahasa Indonesia, skrip defensif,
+dan aturan pakai defensif (belajar + audit + lapor resmi — bukan merusak).
 
 ## Daftar tambahan (file + fungsi + kegunaan)
 
-| File | Ukuran | Fungsi & kegunaan |
+| File | Ukuran (byte) | Fungsi & kegunaan |
 |---|---|---|
-| `muse/SKILL.md` | 6.059 byte | **Skill agen Muse (umum + spesifik).** Umum: apa itu REA, instalasi terverifikasi (CLI v7.0.0, Ghidra 12.2, JDK 25), perintah yang terbukti. Spesifik: alur kerja list-procedures → decompile-all → cek statistik bukti; hasil smoke test (25 prosedur, decompile 19/19, failed 0); batas yang terbukti (bundle JS minified besar lemah, binary besar/stripped belum teruji); aturan defensif + aturan PASTI/DUGAAN/BELUM DIKONFIRMASI. Kegunaan: agen Muse langsung tahu cara pakai REA yang benar tanpa mengarang. |
-| `muse/PANDUAN.md` | 6.585 byte | **Panduan lengkap Bahasa Indonesia (umum + spesifik).** Umum: penjelasan awam (REA itu alat membongkar aplikasi), apa yang bisa dibongkar, untuk siapa, apa yang tidak bisa. Spesifik: instalasi langkah demi langkah (npm + Ghidra + JDK 25 + JAVA_HOME menetap), perintah terbukti, contoh smoke test, batas terbukti, aturan pakai defensif. Kegunaan: siapa pun (termasuk bukan developer) bisa memasang dan memakai REA mengikuti panduan ini. |
-| `muse/contoh-smoke-test/smoke_test.c` | 636 byte | **Source program C kecil untuk uji.** 4 fungsi yang isinya diketahui (add_numbers, multiply_by_magic `x*7+3`, classify_score ambang 90/70/50, main). Kegunaan: bahan uji — hasil decompile bisa dicocokkan langsung dengan source, jadi terbukti alatnya bekerja atau tidak. Hanya source yang disertakan; binary TIDAK disertakan. |
-| `muse/contoh-smoke-test/README.md` | 1.760 byte | **Cara build + hasil yang diharapkan untuk contoh di atas.** Perintah `gcc`, output runtime (`add=42 magic=45 grade=GOOD`), perintah REA yang dijalankan, dan angka yang harus cocok (25 prosedur, decompile 19/19, failed 0). Kegunaan: siapa pun bisa mengulang smoke test yang sama dan memperoleh vonis yang sama. |
-| `muse/LAPORAN-template.md` | 1.201 byte | **Template laporan hasil analisis.** Bagian PASTI / DUGAAN / BELUM DIKONFIRMASI + batas analisis + vonis + bukti terlampir. Kegunaan: setiap hasil REA dilaporkan dengan format yang sama, jadi bisa diverifikasi sebelum dipakai. |
-| `muse/README-MUSE.md` | 2.150 byte | **Usulan seksi README untuk agen Muse (belum digabung).** Berisi langkah awal, alur terbukti, batas, dan aturan defensif — siap ditempel ke README.md upstream sesudah disetujui. Kegunaan: pengunjung repo langsung melihat cara pakai REA untuk agen Muse tanpa membaca seluruh panduan. |
-| `ADAPTASI-MUSE.md` | 4.098 byte | **File ini.** Daftar seluruh tambahan + fungsi dan kegunaannya. Kegunaan: pemilik repo bisa memeriksa apa saja yang berubah dari master sebelum menyetujui push. |
+| `muse/SKILL.md` | 11621 | **Skill agen Muse.** Apa itu REA, instalasi terverifikasi (CLI v7.0.0, Ghidra 12.2, JDK 25), perintah terbukti, alur list-procedures → decompile-all → cek statistik bukti, batas terbukti, aturan defensif + PASTI/DUGAAN/BELUM DIKONFIRMASI. |
+| `muse/PANDUAN.md` | 14694 | **Panduan lengkap Bahasa Indonesia.** Penjelasan awam, instalasi langkah demi langkah, perintah terbukti, contoh smoke test, batas terbukti, aturan pakai defensif. |
+| `muse/KEAMANAN-AGEN.md` | 4063 | **Panduan keamanan agen (wajib).** Target tidak dipercaya, jangan jalankan binary target, snapshot sebelum analisis, redaksi secret, batas data sensitif pemilik, izin aksi berisiko, log audit, aturan bundle JS. |
+| `muse/analyze-safe.sh` | 8642 | **Wrapper analisis aman satu perintah.** `./muse/analyze-safe.sh <target> [--heap-mb N]`: validasi target → rea doctor → snapshot tar (target tidak diubah) → list-procedures → decompile-all → validasi manifest → SUMMARY.md di muse/logs/<timestamp>/. Keluar bukan-nol bila gagal. |
+| `muse/recovery.sh` | 8656 | **Utilitas pemulihan.** `./muse/recovery.sh help`: retry-failed, restore-snapshot, clear-cache, validate-target, extract-evidence. |
+| `muse/validate-report.sh` | 3291 | **Quality gate laporan.** `./muse/validate-report.sh <laporan.md>`: section wajib, cek pola data sensitif, klasifikasi confidence, referensi bukti, panjang minimal. |
+| `muse/bundle-scan.py` | 3477 | **Inventaris statis bundle JS minified.** `python3 muse/bundle-scan.py <bundle.js> [--max N] [--out file.json]`: URL, path /api, fetch, storage, crypto, fungsi, string panjang — JSON berbukti offset, tanpa eksekusi, nilai terindikasi secret tidak ditampilkan. |
+| `muse/contoh-smoke-test/smoke_test.c` | 636 | **Source C kecil untuk uji.** 4 fungsi isi diketahui (add_numbers, multiply_by_magic x*7+3, classify_score ambang 90/70/50, main). Hanya source, binary tidak disertakan. |
+| `muse/contoh-smoke-test/README.md` | 1760 | **Cara build + hasil diharapkan** untuk contoh di atas (gcc, output add=42 magic=45 grade=GOOD, angka REA yang harus cocok). |
+| `muse/LAPORAN-template.md` | 5529 | **Template laporan hasil analisis.** PASTI / DUGAAN / BELUM DIKONFIRMASI + batas + vonis + bukti. |
+| `muse/README-MUSE.md` | 3214 | **Status kemampuan fork.** Alur terbukti + hasil smoke test 16 Des 2026 (binary normal, stripped 21/21 written 15 failed 0, bundle-scan 300/300) + batas jujur. |
+| `muse/.gitignore` | 137 | **Abaikan muse/logs/** (hasil analisis lokal, bisa besar, tidak di-commit). |
+| `ADAPTASI-MUSE.md` | — | **File ini.** Daftar seluruh tambahan fork + fungsi dan kegunaannya. |
+
+## Smoke test terakhir (16 Des 2026, REA 7.0.0 + Ghidra 12.2 + JDK 25)
+
+- Binary C kecil normal: list-procedures menemukan 4 fungsi contoh.
+- Binary C kecil stripped buatan sendiri via analyze-safe.sh:
+  coverage 21/21, written 15, failed 0, external 6, verdict LULUS.
+- Bundle JS minified contoh buatan sendiri (44.597 byte) via
+  bundle-scan.py: 300/300 path /api, fetch, dan fungsi terdeteksi.
+- Batas jujur: bundle minified besar (5,8 MB) hasil semantik REA
+  hampir kosong; binary besar/stripped besar belum teruji.
+  Detail: `muse/README-MUSE.md`.
 
 ## Yang TIDAK diubah
 
 - `src/`, `tests/`, `website/`, dan seluruh kode upstream: TIDAK disentuh.
-- `README.md` upstream: BELUM diubah — seksi Muse masih berupa usulan
-  di `muse/README-MUSE.md`, menunggu persetujuan pemilik sebelum digabung.
+- `README.md` upstream: hanya ditambah satu seksi penunjuk fork
+  ("Fork adaptation for Muse agents (muse/)") sebelum Disclaimer.
 - Lisensi MIT + atribusi morluto: TETAP. Kode upstream tidak diklaim
   sebagai buatan sendiri.
 
@@ -38,7 +56,7 @@ defensif (belajar + audit + lapor resmi — bukan merusak).
 
 - Tambahan di atas TIDAK mengandung: nilai rahasia apa pun, email,
   alamat wallet, nama/isi repo privat, jalur internal, atau panduan
-  merusak/exploit.
+  merusak/exploit. Aturan lengkap: `muse/KEAMANAN-AGEN.md`.
 - Edukasi di sini HANYA defensif: belajar cara kerja aplikasi, audit
   kode sendiri, dan lapor celah resmi.
 - Sebelum push, seluruh tambahan dipindai rahasia (grep pola + cek nama
