@@ -29,14 +29,14 @@ dan aturan pakai defensif (belajar + audit + lapor resmi — bukan merusak).
 | `muse/contoh-smoke-test/smoke_test.c` | 636 | **Source C kecil untuk uji.** 4 fungsi isi diketahui (add_numbers, multiply_by_magic x*7+3, classify_score ambang 90/70/50, main). Hanya source, binary tidak disertakan. |
 | `muse/contoh-smoke-test/README.md` | 1760 | **Cara build + hasil diharapkan** untuk contoh di atas (gcc, output add=42 magic=45 grade=GOOD, angka REA yang harus cocok). |
 | `muse/LAPORAN-template.md` | 5529 | **Template laporan hasil analisis.** PASTI / DUGAAN / BELUM DIKONFIRMASI + batas + vonis + bukti. |
-| `muse/README-MUSE.md` | 4248 | **Status kemampuan fork.** Alur terbukti + hasil smoke test 16 Des 2026 (binary normal, stripped 21/21 written 15 failed 0, bundle-scan 300/300) + batas jujur. |
+| `muse/README-MUSE.md` | 5571 | **Status kemampuan fork.** Alur terbukti + hasil smoke test 16 Des 2026 (binary normal, stripped 21/21 written 15 failed 0, bundle-scan 300/300) + batas jujur. |
 | `muse/env-check.py` | 3805 | **Environment check otomatis.** `python3 muse/env-check.py`: REA, JDK 25+, Ghidra, Python, gcc, bwrap, CPU/RAM/disk — JSON + verdict SIAP/BELUM SIAP. |
 | `muse/semantic.py` | 5652 | **Lapisan semantik awal.** `callgraph <dir_decompiled>` (edge caller->callee berbukti file) dan `apimap <bundle.js>` (endpoint->caller API + fungsi terdekat, offset). Statis, tanpa eksekusi. |
-| `muse/regression.py` | 15271 | **Suite regresi + benchmark.** env-check, bundle-scan FP/FN ground truth, semantic, validate-report, isolasi sandbox, analyze-safe stripped — JSON pass/fail + detik. |
-| `muse/GAP-ANALYSIS.md` | 2020 | **Peta gap vs Master Directive.** Status 10 kemampuan PASTI/DUGAAN/BELUM + prioritas tahap berikutnya. |
+| `muse/regression.py` | 23138 | **Suite regresi + benchmark.** env-check, bundle-scan FP/FN ground truth, semantic, validate-report, isolasi sandbox, analyze-safe stripped — JSON pass/fail + detik. |
+| `muse/GAP-ANALYSIS.md` | 2328 | **Peta gap vs Master Directive.** Status 10 kemampuan PASTI/DUGAAN/BELUM + prioritas tahap berikutnya. |
 | `muse/SANDBOX-DYNAMIC.md` | 2525 | **Desain sandbox dynamic.** unshare+bwrap terverifikasi tes (tanpa jaringan/home/env), syarat sebelum menjalankan target. |
 | `muse/dynamic.py` | 15742 | **Dynamic Analysis Runner Phase 2.** Sandbox unshare+bwrap, probe isolasi tiap eksekusi (gagal=batal), prlimit+timeout, strace, instrumentasi GCC, node cpu-prof, korelasi callgraph, overhead, laporan Static+Dynamic. |
-| `muse/dataflow.py` | 8230 | **Data flow antar-fungsi.** Taint JS source->param/return->sink (fixpoint) + chain verifikasi input->urutan fungsi->output dari bukti dynamic. |
+| `muse/dataflow.py` | 16427 | **Data flow antar-fungsi.** Taint JS + taint C (argv/getenv/buffer->sink, sanitizer/atoi bersih) fixpoint param/return + chain verifikasi input->urutan fungsi->output. |
 | `muse/contoh-dynamic/dataflow.c` | 963 | **Sampel C dynamic.** read_input->process->transform->write_output, unused_dead, ground truth 7->122. |
 | `muse/contoh-dynamic/hooks.c` | 893 | **Hook -finstrument-functions.** enter/exit+timestamp ke /evidence/events.log, no_instrument agar tak rekursi. |
 | `muse/contoh-dynamic/app.js` | 1043 | **Sampel JS.** fetch->sanitize->setItem/innerHTML + decoy safe; cpu-prof process/transform. |
@@ -44,6 +44,13 @@ dan aturan pakai defensif (belajar + audit + lapor resmi — bukan merusak).
 | `muse/contoh-dynamic/README.md` | 977 | **Cara pakai contoh dynamic.** |
 | `muse/architecture.py` | 16783 | **Empat komponen arsitektur flowchart.** SecurityController (gerbang keputusan eksekusi, gagal=static-only), EvidenceStore (manifest per run, run_id deterministik, artefak ber-sha256, redaksi secret), FeedbackLoop (anotasi korelasi/dataflow balik ke static), ReportValidator (klaim PASTI wajib rujukan bukti di store). |
 | `muse/ARSITEKTUR.md` | 3461 | **Dokumentasi arsitektur flowchart.** Diagram Target->Static->Sandbox/Security Controller->Monitor->strace+Runtime->Behavior->Correlation->DataFlow->Evidence Store->Report Validator->Verified Report + feedback loop, pemetaan node ke implementasi, batas jujur. |
+| `muse/native.py` | 12427 | **Phase 3 native & large binary. inventory ELF cepat; run dynamic tanpa instrumentasi target via tracer ptrace di sandbox (fungsi symtab+PLT, edge caller return-address, stripped=PLT saja), benchmark overhead plain/tracer/strace-lean seccomp-bpf/filtered/full, integrasi SecurityController/EvidenceStore/FeedbackLoop.** |
+| `muse/native-tracer.c` | 7668 | **Tracer ptrace x86_64 alat kita: breakpoint int3 sementara, base PIE dari auxv stack tanpa /proc, hit count+sequence+return address; target tidak diubah di disk. Batas: proses utama saja.** |
+| `muse/cache.py` | 5890 | **Cache konten Phase 3: kunci sha256 isi+tool+versi+parameter, invalidasi otomatis, integritas hasil diverifikasi, exec + scan-dir incremental per file.** |
+| `muse/contoh-native/taint.c` | 1161 | **Sampel taint C antar-fungsi + decoy sanitize/atoi/konstanta.** |
+| `muse/contoh-native/gen_large.py` | 1997 | **Generator binary besar buatan sendiri N fungsi + blob MB + ground truth.** |
+| `muse/contoh-native/ground-truth.json` | 661 | **Ground truth Phase 3 + angka benchmark binary besar 16 Des 2026.** |
+| `muse/contoh-native/README.md` | 858 | **Cara pakai contoh native Phase 3.** |
 | `muse/.gitignore` | 137 | **Abaikan muse/logs/** (hasil analisis lokal, bisa besar, tidak di-commit). |
 | `ADAPTASI-MUSE.md` | — | **File ini.** Daftar seluruh tambahan fork + fungsi dan kegunaannya. |
 
