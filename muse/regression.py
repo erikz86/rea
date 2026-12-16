@@ -417,6 +417,139 @@ def main():
                " ".join(f"{k}={v['median_s']}s/{v['ratio_vs_plain']}x"
                         for k, v in ov.items()))
 
+        # --- Phase 4: process tree, stripped internal, real-world ---
+        pt_bin = os.path.join(td, "proctree")
+        rc, _, err, s = timed(["gcc", "-O0", "-fno-inline", "-o", pt_bin,
+                               f"{HERE}/contoh-proctree/proctree.c",
+                               "-pthread"])
+        pt_gt = json.load(open(f"{HERE}/contoh-proctree/ground-truth.json"))
+        if rc == 0:
+            ev_pt = os.path.join(td, "evproctree")
+            rc, out, err, s = timed([PY, f"{HERE}/proctree.py", "run", pt_bin,
+                                     "--evidence-dir", ev_pt,
+                                     "--benchmark", "3"])
+            d = json.loads(out)
+            t = d["process_tree"]
+            nodes = {n["pid"]: n for n in t["nodes"]}
+            root = nodes[t["roots"][0]]
+            kids = [nodes[k] for k in root["children"]]
+            child = next((k for k in kids if k["exit_code"] == 7), None)
+            gc = nodes[child["children"][0]] if child and child["children"] else {}
+            exec_kid = next((k for k in kids
+                             if k["image"] == "/usr/bin/true"), None)
+            flows = t["cross_process_flows"]
+            out_file = open(os.path.join(ev_pt, "child-out.txt")).read().strip()
+            record("proctree fork/vfork/clone/exec+pipe flow",
+                   rc == 0 and t["process_count"] == 5
+                   and child is not None and gc.get("exit_code") == 5
+                   and exec_kid is not None and exec_kid["exit_code"] == 0
+                   and len(flows) == 1
+                   and flows[0]["data_preview"] == pt_gt["token"]
+                   and flows[0]["from_pid"] == root["pid"]
+                   and flows[0]["to_pid"] == child["pid"]
+                   and out_file == pt_gt["file_output"]
+                   and d["overhead"]["lean"]["ratio_vs_plain"] is not None,
+                   s, f"procs={t['process_count']} flows={len(flows)} "
+                      f"out={out_file} lean_ratio="
+                      f"{d['overhead']['lean']['ratio_vs_plain']}")
+
+            rc, out, err, s = timed([PY, f"{HERE}/native.py", "run", pt_bin,
+                                     "--evidence-dir",
+                                     os.path.join(td, "evnatpt")])
+            d = json.loads(out)
+            by_pid = d["trace"]["executed_by_pid"]
+            funcs_by_pid = [set(v) for v in by_pid.values()]
+            kinds = [e["kind"] for e in d["trace"]["process_events"]]
+            record("native process tree hit per pid",
+                   rc == 0 and set(d["executed_functions"]) ==
+                   {"main", "parent_work", "child_work", "grandchild_work",
+                    "th", "thread_work"}
+                   and {"child_work"} in funcs_by_pid
+                   and {"grandchild_work"} in funcs_by_pid
+                   and {"th", "thread_work"} in funcs_by_pid
+                   and kinds.count("fork") == 2 and "vfork" in kinds
+                   and "clone" in kinds and "exec_foreign" in kinds
+                   and "dead_work" not in d["executed_functions"], s,
+                   f"by_pid={by_pid} events={kinds}")
+        else:
+            record("proctree fork/vfork/clone/exec+pipe flow", False, s,
+                   f"gcc gagal: {err[:150]}")
+
+        # Stripped internal: coverage vs symtab + executed FUN_*
+        if "stripped_bin" not in locals():
+            stripped_bin = os.path.join(td, "dataflow_stripped")
+            subprocess.run(["cp", plain_bin, stripped_bin])
+            subprocess.run(["strip", stripped_bin])
+        rc, out, _, s = timed([PY, f"{HERE}/native.py", "inventory", plain_bin])
+        inv = json.loads(out)
+        cov = inv["internal_coverage_vs_symtab"]
+        rc, out, err, s2 = timed([PY, f"{HERE}/native.py", "run", stripped_bin,
+                                  "--internal", "--evidence-dir",
+                                  os.path.join(td, "evstripint"), "--",
+                                  gt["c_sample"]["input"]])
+        d = json.loads(out)
+        record("stripped internal eh_frame+call-target",
+               cov["recall"] == 1.0 and cov["precision"] >= 0.7
+               and rc == 0 and d["elf"]["stripped"]
+               and len(d["trace"]["internal_executed"]) >= 5
+               and {"atoi", "fopen", "printf"} <=
+               set(d["trace"]["plt_calls"]), s + s2,
+               f"recall={cov['recall']} precision={cov['precision']} "
+               f"discovered={inv['internal_discovered']} "
+               f"internal_executed={len(d['trace']['internal_executed'])}")
+
+        # Real-world: binary sistem nyata legal terkontrol di sandbox
+        real_ok, real_detail = True, []
+        for target, targs, min_internal in (
+                ("/usr/bin/ls", ["/usr/bin"], 10),
+                ("/usr/bin/grep", ["-a", "-c", "ELF", "/target"], 10)):
+            if not os.path.isfile(target):
+                real_detail.append(f"{target} absen")
+                continue
+            rc, out, err, s = timed(
+                [PY, f"{HERE}/native.py", "run", target, "--internal",
+                 "--evidence-dir",
+                 os.path.join(td, "evreal" + os.path.basename(target)),
+                 "--"] + targs, timeout=300)
+            d = json.loads(out)
+            ok = (rc == 0 and d["elf"]["stripped"]
+                  and len(d["trace"]["internal_executed"]) >= min_internal)
+            real_ok = real_ok and ok
+            real_detail.append(
+                f"{os.path.basename(target)}: internal_bps="
+                f"{d['breakpoints']['internal']} executed="
+                f"{len(d['trace']['internal_executed'])} {d['seconds']}s")
+        if os.path.isfile("/usr/bin/python3.12"):
+            rc, out, err, s = timed(
+                [PY, f"{HERE}/native.py", "run", "/usr/bin/python3.12",
+                 "--internal", "--no-plt", "--max-hits", "1",
+                 "--timeout", "60", "--mem-mb", "2048",
+                 "--evidence-dir", os.path.join(td, "evrealpy"), "--",
+                 "-c", "print(sum(range(100)))"], timeout=300)
+            d = json.loads(out)
+            ok = (rc == 0 and d["breakpoints"]["internal"] > 5000
+                  and len(d["trace"]["internal_executed"]) > 500)
+            real_ok = real_ok and ok
+            real_detail.append(
+                f"python3.12: internal_bps={d['breakpoints']['internal']} "
+                f"executed={len(d['trace']['internal_executed'])} "
+                f"{d['seconds']}s capped={d['trace']['counts_capped']}")
+        if os.path.isfile("/usr/bin/bash"):
+            rc, out, err, s = timed(
+                [PY, f"{HERE}/proctree.py", "run", "/usr/bin/bash",
+                 "--evidence-dir", os.path.join(td, "evrealbash"), "--",
+                 "-c", "echo halo; /usr/bin/true; echo selesai"])
+            d = json.loads(out)
+            t = d["process_tree"]
+            ok = (rc == 0 and t["process_count"] >= 2 and any(
+                n["image"] == "/usr/bin/true" and n["exit_code"] == 0
+                for n in t["nodes"]))
+            real_ok = real_ok and ok
+            real_detail.append(f"bash tree procs={t['process_count']}")
+        record("real-world ls/grep/python/bash sandbox", real_ok, 0,
+               "; ".join(real_detail))
+
+
         if not args.skip_binary:
             smoke = os.path.join(td, "smoke_stripped")
             rc, _, err, s = timed(["gcc", "-O2", "-o", smoke,
