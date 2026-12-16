@@ -58,13 +58,23 @@ Phase 3 Native & Large Binary: `python3 muse/native.py inventory|run
 <binary>` — dynamic binary native sungguhan TANPA instrumentasi target
 (tracer ptrace `native-tracer.c`: breakpoint int3 sementara di fungsi
 symtab + stub PLT, edge caller dari return address, di sandbox yang
-sama; stripped = PLT saja, fungsi internal tidak diklaim), inventaris
+sama; stripped = PLT, --internal memetakan fungsi internal), inventaris
 ELF cepat untuk binary besar, benchmark overhead plain/tracer/strace
 (lean `--seccomp-bpf` tanpa read/write massal). Taint C antar-fungsi
 `python3 muse/dataflow.py c <file.c|dir>`. Cache konten
 `python3 muse/cache.py exec|scan-dir` (kunci sha256 isi+tool+versi+
 parameter, invalidasi otomatis, integritas diverifikasi, incremental
 per file). Sampel [`contoh-native/`](contoh-native/).
+Phase 4 Process Tree & Real-world (16 Des 2026):
+`python3 muse/proctree.py run <binary> [--lean] [--benchmark N]` —
+process tree fork/vfork/clone/exec dari strace -f + aliran data
+antarproses (pipe/file sama, warisan fd), di sandbox yang sama.
+Tracer native mengikuti fork/vfork/clone/exec (hit per pid; exec
+program asing hanya event, tidak di-patch). Fungsi internal stripped
+`native.py run --internal`: FDE .eh_frame + target call di .text
+(nama FUN_<offset>), coverage vs symtab di `inventory`, cap hit per
+breakpoint `--max-hits` (default 100, count capped ditandai).
+Sampel [`contoh-proctree/`](contoh-proctree/). Regresi 26/26.
 Arsitektur flowchart (16 Des 2026): [`ARSITEKTUR.md`](ARSITEKTUR.md) —
 Security Controller, Feedback Loop, Evidence Store, Report Validator
 di `python3 muse/architecture.py`; `dynamic.py --report` hanya menulis
@@ -93,20 +103,32 @@ Verified Report yang lulus validator (klaim PASTI wajib rujukan bukti
   strace lean seccomp-bpf overhead 1,09x vs terfilter 24,9x pada
   sampel 30 ribu read; cache hit identik + invalidasi + incremental
   teruji regresi.
+- Phase 4 (16 Des 2026): process tree sampel ground truth 5 proses
+  (fork child exit 7, grandchild exit 5, vfork+exec /usr/bin/true,
+  clone thread) + aliran pipe token main->child terbukti; hit fungsi
+  per pid benar, dead_work tak jalan. Stripped internal sampel:
+  recall 1,0 precision 0,75 vs symtab, 7 fungsi internal teramati.
+  Binary nyata sistem (sandbox): ls stripped 186 internal/29 jalan,
+  grep 170/49, python3.12 8,0 MB 11.416 internal/1.734 jalan
+  (--max-hits 1, 0,15 dtk di sandbox), bash tree fork+exec true.
+  Regresi penuh 26/26 LULUS.
 
 **DUGAAN:**
 
-- Binary stripped ukuran menengah berperilaku mirip contoh kecil;
-  fungsi internal stripped besar belum terpetakan (PLT + Ghidra saja).
+- Fungsi internal stripped hanya lewat pointer/indirect tanpa FDE
+  bisa terlewat discovery; nama FUN_<offset> bukan nama asli.
+  Thread clone berbagi memori: restore byte breakpoint bisa
+  melewatkan hit thread lain sesaat.
 
 **BELUM DIKONFIRMASI / batas terbukti:**
 
 - Satu file bundle JavaScript minified besar (5,8 MB): hasil semantik
   REA hampir kosong — pakai `bundle-scan.py` sebagai peta awal +
   audit manual, jangan jadikan REA satu-satunya alat di sini.
-- Binary besar sungguhan (bukan generator): belum teruji; angka di
-  atas dari sampel buatan sendiri 8,6 MB. Decompile-all binary besar
-  belum diukur (baru list-procedures).
+- Binary besar sungguhan teruji sebagian (python3.12 inventory +
+  internal executed); decompile-all binary besar belum diukur.
+  Count fungsi panas capped oleh --max-hits (ditandai counts_capped),
+  bukan hitungan eksak.
 - JDK 21 ditolak provider Ghidra — wajib JDK 25. Hopper berbayar —
   jangan diinstal tanpa perintah eksplisit.
 
