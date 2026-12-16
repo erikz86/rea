@@ -273,6 +273,150 @@ def main():
         record("dynamic batas timeout", d["timed_out"] and s < 10, s,
                f"exit={d['exit_code']} secs={d['seconds']}")
 
+        # --- Phase 3: native tanpa instrumentasi, C taint, large, cache ---
+        plain_bin = os.path.join(td, "dataflow_plain")
+        rc, _, err, s = timed(["gcc", "-O0", "-fno-inline", "-o", plain_bin,
+                               f"{HERE}/contoh-dynamic/dataflow.c"])
+        if rc == 0:
+            cg3 = os.path.join(td, "cg3.json")
+            nodes = [{"name": n} for n in
+                     gt["c_sample"]["executed_functions"] +
+                     gt["c_sample"]["never_executed"]]
+            json.dump({"nodes": nodes,
+                       "static_edges": gt["c_sample"]["static_edges"]},
+                      open(cg3, "w"))
+            rc, out, err, s = timed([PY, f"{HERE}/native.py", "run", plain_bin,
+                                     "--callgraph", cg3, "--evidence-dir",
+                                     os.path.join(td, "evnat"), "--",
+                                     gt["c_sample"]["input"]])
+            d = json.loads(out)
+            want = set(gt["c_sample"]["executed_functions"])
+            got = set(d["executed_functions"])
+            record("native simbol tanpa instrumentasi",
+                   rc == 0 and d["isolation"]["passed"] and got == want
+                   and len(d["correlation"]["edges_confirmed_runtime"]) ==
+                   len(gt["c_sample"]["static_edges"])
+                   and d["trace"]["plt_calls"].get("atoi") == 1
+                   and d["correlation"]["never_executed_candidates"] ==
+                   gt["c_sample"]["never_executed"], s,
+                   f"executed={sorted(got)} FP={len(got-want)} "
+                   f"FN={len(want-got)} plt={sorted(d['trace']['plt_calls'])}")
+            stripped_bin = os.path.join(td, "dataflow_stripped")
+            subprocess.run(["cp", plain_bin, stripped_bin])
+            subprocess.run(["strip", stripped_bin])
+            rc, out, err, s = timed([PY, f"{HERE}/native.py", "run",
+                                     stripped_bin, "--evidence-dir",
+                                     os.path.join(td, "evstrip"), "--",
+                                     gt["c_sample"]["input"]])
+            d = json.loads(out)
+            record("native stripped PLT saja",
+                   rc == 0 and d["elf"]["stripped"]
+                   and d["executed_functions"] == []
+                   and {"atoi", "fopen", "printf"} <=
+                   set(d["trace"]["plt_calls"]), s,
+                   f"plt={sorted(d['trace']['plt_calls'])} "
+                   "fungsi internal tidak diklaim")
+
+        rc, out, _, s = timed([PY, f"{HERE}/dataflow.py", "c",
+                               f"{HERE}/contoh-native/taint.c"])
+        df = json.loads(out)
+        sinks = sorted(f["sink"] for f in df["tainted_sinks"])
+        decoy_fp = sum(1 for f in df["flows"] if f["tainted"]
+                       and f["scope"] == "main" and f["sink"] == "system")
+        record("dataflow C taint antar-fungsi",
+               sinks == ["strcpy", "system"] and decoy_fp == 0, s,
+               f"tainted_sinks={sinks} decoy_FP={decoy_fp} "
+               f"flows={len(df['flows'])}")
+
+        large_c = os.path.join(td, "large.c")
+        large_gt = os.path.join(td, "large-gt.json")
+        timed([PY, f"{HERE}/contoh-native/gen_large.py", large_c, large_gt,
+               "800", "2"])
+        large_bin = os.path.join(td, "large")
+        rc, _, err, s = timed(["gcc", "-O1", "-fno-inline", "-o", large_bin,
+                               large_c], timeout=300)
+        if rc == 0:
+            rc, out, _, s_inv = timed([PY, f"{HERE}/native.py", "inventory",
+                                       large_bin])
+            inv = json.loads(out)
+            rc, out, err, s = timed([PY, f"{HERE}/native.py", "run", large_bin,
+                                     "--evidence-dir",
+                                     os.path.join(td, "evlarge")], timeout=300)
+            d = json.loads(out)
+            lgt = json.load(open(large_gt))
+            want = set(lgt["executed_expected"])
+            got = set(d["executed_functions"])
+            record("binary besar inventory+native",
+                   inv["functions_symtab"] >= 800 and inv["bytes"] > 2_000_000
+                   and got == want, s_inv + s,
+                   f"bytes={inv['bytes']} funcs={inv['functions_symtab']} "
+                   f"executed={len(got)}/{len(want)} FP={len(got-want)} "
+                   f"FN={len(want-got)} inv_s={inv['seconds']}")
+        else:
+            record("binary besar inventory+native", False, s,
+                   f"gcc gagal: {err[:150]}")
+
+        # Cache: hit identik, invalidasi isi, entri rusak, incremental dir
+        cache_dir = os.path.join(td, "cache")
+        js_dir = os.path.join(td, "jsdir")
+        os.makedirs(js_dir)
+        for i in range(10):
+            open(os.path.join(js_dir, f"f{i}.js"), "w").write(
+                f'const l{i}=async()=>fetch("/api/items/{i}");')
+        rc, out, _, s = timed([PY, f"{HERE}/cache.py", "scan-dir", js_dir,
+                               "--cache-dir", cache_dir])
+        scan1 = json.loads(out)
+        rc, out, _, s2 = timed([PY, f"{HERE}/cache.py", "scan-dir", js_dir,
+                                "--cache-dir", cache_dir])
+        scan2 = json.loads(out)
+        with open(os.path.join(js_dir, "f3.js"), "a") as fh:
+            fh.write('const extra=async()=>fetch("/api/items/extra");')
+        rc, out, _, s3 = timed([PY, f"{HERE}/cache.py", "scan-dir", js_dir,
+                                "--cache-dir", cache_dir])
+        scan3 = json.loads(out)
+        # rusak satu entri cache -> harus terdeteksi + dihitung ulang benar
+        entries = [os.path.join(cache_dir, f) for f in os.listdir(cache_dir)
+                   if f.endswith(".json")]
+        victim = json.load(open(entries[0]))
+        victim["result"] = "{}"
+        json.dump(victim, open(entries[0], "w"))
+        rc, out, _, s4 = timed([PY, f"{HERE}/cache.py", "scan-dir", js_dir,
+                                "--cache-dir", cache_dir])
+        scan4 = json.loads(out)
+        record("cache correctness+invalidasi+incremental",
+               scan1["totals"].get("api_paths") == 10
+               and scan2["cache_hits"] == 10 and scan2["recomputed"] == []
+               and scan2["totals"] == scan1["totals"]
+               and scan3["recomputed"] == ["f3.js"]
+               and scan3["totals"].get("api_paths") == 11
+               and scan4["stats"]["corrupt"] == 1
+               and scan4["totals"].get("api_paths") == 11,
+               s + s2 + s3 + s4,
+               f"hits2={scan2['cache_hits']} recomputed3={scan3['recomputed']} "
+               f"corrupt4={scan4['stats']['corrupt']} totals={scan4['totals']}")
+
+        sys_src = os.path.join(td, "sysheavy.c")
+        open(sys_src, "w").write(
+            "#include <fcntl.h>\n#include <unistd.h>\n"
+            "int work(int n){char b[64];int fd=open(\"/dev/null\",O_RDONLY);"
+            "long s=0;for(int i=0;i<n;i++){if(read(fd,b,64)<0)break;s+=b[0];}"
+            "close(fd);return (int)s;}\n"
+            "int main(void){return work(20000)!=0;}\n")
+        sys_bin = os.path.join(td, "sysheavy")
+        timed(["gcc", "-O2", "-fno-inline", "-o", sys_bin, sys_src])
+        rc, out, err, s = timed([PY, f"{HERE}/native.py", "run", sys_bin,
+                                 "--no-plt", "--benchmark", "3",
+                                 "--evidence-dir", os.path.join(td, "evsys")],
+                                timeout=300)
+        d = json.loads(out)
+        ov = d["overhead"]
+        record("overhead strace lean seccomp-bpf",
+               ov["strace-lean"]["ratio_vs_plain"] <
+               ov["strace-filtered"]["ratio_vs_plain"] / 3
+               and ov["tracer"]["ratio_vs_plain"] < 3, s,
+               " ".join(f"{k}={v['median_s']}s/{v['ratio_vs_plain']}x"
+                        for k, v in ov.items()))
+
         if not args.skip_binary:
             smoke = os.path.join(td, "smoke_stripped")
             rc, _, err, s = timed(["gcc", "-O2", "-o", smoke,
