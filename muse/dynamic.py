@@ -23,6 +23,9 @@ Pakai:
 """
 import argparse, collections, datetime, glob, json, os, re, statistics
 import subprocess, sys, tempfile, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from architecture import (EvidenceStore, FeedbackLoop, ReportValidator,
+                          SecurityController, build_claims)
 
 PROBE = (
     "import os,socket,sys;"
@@ -228,14 +231,18 @@ def main():
     iso = verify_isolation()
     evidence_dir = args.evidence_dir or tempfile.mkdtemp(prefix="rea-evidence-")
     os.makedirs(evidence_dir, exist_ok=True)
-    result = {"tool": "dynamic.py phase2", "target": os.path.abspath(args.target),
+    limits = {"timeout_s": args.timeout, "cpu_s": args.cpu,
+              "mem_mb": args.mem_mb, "network": "disabled",
+              "writable": "/evidence saja"}
+    controller = SecurityController().decide(iso, limits)
+    result = {"tool": "dynamic.py phase2+architecture",
+              "target": os.path.abspath(args.target),
               "mode": args.mode, "started_at_utc": started,
               "isolation": iso, "evidence_dir": evidence_dir,
-              "limits": {"timeout_s": args.timeout, "cpu_s": args.cpu,
-                         "mem_mb": args.mem_mb, "network": "disabled",
-                         "writable": "/evidence saja"}}
-    if not iso["passed"]:
-        result["verdict"] = "DIBATALKAN: isolasi gagal, gunakan static analysis"
+              "limits": limits, "security_controller": controller}
+    if not controller["allowed"]:
+        result["verdict"] = ("DIBATALKAN SecurityController "
+                             f"{controller['failed_checks']}: static-only")
         print(json.dumps(result, indent=2, ensure_ascii=False))
         return 2
 
@@ -268,44 +275,55 @@ def main():
         result["overhead"] = {"runs": args.benchmark,
                               "plain_median_s": mp, "strace_median_s": mt,
                               "ratio": round(mt / mp, 2) if mp else None}
+    result["feedback"] = FeedbackLoop().annotate(result)
+    result["claims"] = build_claims(result)
+    artifacts = [os.path.join(evidence_dir, n) for n in
+                 ("strace.log", "events.log", "out.txt")]
+    artifacts += sorted(glob.glob(os.path.join(evidence_dir, "*.cpuprofile")))
+    result["evidence_store"] = EvidenceStore(
+        os.path.join(evidence_dir, "store")).put_run(result, artifacts)
     result["verdict"] = "SELESAI" if rc == 0 else f"exit={rc}"
     result["cleanup"] = ("tmpfs sandbox hilang otomatis; evidence_dir "
                          "dipertahankan sebagai bukti")
     text = json.dumps(result, indent=2, ensure_ascii=False)
+    if args.report:
+        report = make_report(result)
+        validation = ReportValidator().validate(
+            report, result["evidence_store"]["store_dir"],
+            result["evidence_store"]["run_id"])
+        result["report_validation"] = validation
+        text = json.dumps(result, indent=2, ensure_ascii=False)
+        if validation["verdict"] == "LULUS":
+            open(args.report, "w").write(report)
+        else:  # Verified Report ditolak validator: simpan sebagai rejected
+            open(args.report + ".rejected.md", "w").write(report)
     if args.out:
         open(args.out, "w").write(text + "\n")
-    if args.report:
-        open(args.report, "w").write(make_report(result))
     print(text)
+    if args.report and result["report_validation"]["verdict"] != "LULUS":
+        return 3
     return 0 if rc == 0 else 1
 
 def make_report(r):
-    corr = r.get("correlation", {})
     lines = [
-        "# Laporan Gabungan Static + Dynamic Analysis", "",
-        f"- Target: `{r['target']}` mode {r['mode']}",
+        "# Laporan Gabungan Static + Dynamic Analysis (Verified Report)", "",
+        f"- Target: `{os.path.basename(r['target'])}` mode {r['mode']}",
         f"- Waktu: {r['started_at_utc']} UTC, durasi {r.get('seconds')} dtk, "
         f"exit {r.get('exit_code')}",
-        f"- Isolasi sandbox: {'LULUS' if r['isolation']['passed'] else 'GAGAL'} "
-        f"({r['isolation']['probe_output'].replace(chr(10), ' ')})",
+        f"- Evidence Store run_id: {r['evidence_store']['run_id']} "
+        f"(manifest {r['evidence_store']['manifest']})",
+        f"- SecurityController: {r['security_controller']['decision']} "
+        f"cek {r['security_controller']['checks']}",
         f"- Batas: timeout {r['limits']['timeout_s']}s CPU {r['limits']['cpu_s']}s "
         f"RAM {r['limits']['mem_mb']}MB jaringan mati, writable /evidence saja",
-        "", "## PASTI (bukti runtime)", "",
-        f"- Fungsi benar-benar berjalan: {', '.join(r.get('executed_functions') or []) or '(tidak terinstrumentasi)'}",
+        "", "## PASTI (bukti runtime, rujukan Evidence Store)", "",
     ]
-    if r.get("strace"):
-        st = r["strace"]
-        lines.append(f"- Syscall teramati (strace, pid {st['pids']}, "
-                     f"{st['first_ts']}..{st['last_ts']}): {st['syscalls']}")
-        lines.append(f"- File dibuka OK: {st['files_opened_ok']}")
-        lines.append(f"- Percobaan connect: {st['connect_attempts'] or 'tidak ada'}")
-    if corr:
-        lines += ["", "## Korelasi static vs runtime", "",
-                  f"- Edge terkonfirmasi runtime: {corr['edges_confirmed_runtime']}",
-                  f"- Edge statis-saja: {corr['edges_static_only']}",
-                  f"- Kandidat tak pernah jalan: {corr['never_executed_candidates']}"]
-    if r.get("overhead"):
-        lines.append(f"- Overhead strace: {r['overhead']}")
+    lines += [f"- [{c['id']}] {c['text']}" for c in r.get("claims", [])]
+    fb = r.get("feedback") or {}
+    if fb:
+        lines += ["", "## Feedback Loop ke Static Analysis", "",
+                  f"- Anotasi: {fb['annotations']}",
+                  f"- Tindak lanjut terarah: {fb['followups'] or 'tidak ada'}"]
     lines += ["", "## DUGAAN", "",
               "- Fungsi statis tanpa bukti runtime mungkin dead code atau "
               "jalur lain yang tidak terpicu input ini.",
