@@ -54,6 +54,11 @@ probe isolasi tiap eksekusi, strace/instrumentasi/cpu-prof, korelasi
 callgraph, overhead), `python3 muse/dataflow.py js|chain ...` (taint
 antar-fungsi + verifikasi input->output), sampel ground truth
 [`contoh-dynamic/`](contoh-dynamic/). Regresi 11/11 tanpa binary.
+Arsitektur flowchart (16 Des 2026): [`ARSITEKTUR.md`](ARSITEKTUR.md) —
+Security Controller, Feedback Loop, Evidence Store, Report Validator
+di `python3 muse/architecture.py`; `dynamic.py --report` hanya menulis
+Verified Report yang lulus validator (klaim PASTI wajib rujukan bukti
+`[ev-NNN]` di Evidence Store).
 
 ### Status kemampuan (smoke test 16 Des 2026)
 
