@@ -550,6 +550,112 @@ def main():
                "; ".join(real_detail))
 
 
+        # --- Uji nyata bundle publik: 3 kekurangan + regression-nya ---
+        # (1) dataflow JS: fungsi rekursif/saling rekursif tidak crash
+        rec_js = os.path.join(td, "recursive.js")
+        open(rec_js, "w").write(
+            "function a(x){return b(x);}"
+            "function b(x){return a(x);}"
+            "function c(){return location.search;}"
+            "const r=(n)=>r(n);"
+            "const q=a(1);const w=r(1);const v=c();"
+            "document.body.innerHTML=v;")
+        rc, out, err, s = timed([PY, f"{HERE}/dataflow.py", "js", rec_js])
+        try:
+            df = json.loads(out)
+            ok = (rc == 0
+                  and any(f["sink"] == "innerHTML" and f["tainted"]
+                          for f in df["flows"])
+                  and df["limits"]["cycle_skips"] > 0)
+            detail = (f"rc={rc} cycle_skips={df['limits']['cycle_skips']} "
+                      f"depth_trunc={df['limits']['depth_truncations']}")
+        except Exception:
+            ok, detail = False, (out + err)[:200]
+        record("dataflow JS rekursi tidak crash", ok, s, detail)
+
+        # (2) apimap: caller jauh tidak dipasangkan (unknown/null)
+        far_js = os.path.join(td, "far-caller.js")
+        open(far_js, "w").write(
+            'const near=async()=>fetch("/api/near");'
+            + "/*" + "x" * 6000 + "*/"
+            + 'const cfg={endpoint:"/api/far/away"};')
+        rc, out, _, s = timed([PY, f"{HERE}/semantic.py", "apimap", far_js])
+        am = json.loads(out)
+        by_ep = {e["endpoint"]: e for e in am["endpoints"]}
+        record("apimap caller jauh = unknown",
+               by_ep["/api/near"]["caller_status"] == "paired"
+               and by_ep["/api/near"]["caller_api"] == "fetch"
+               and by_ep["/api/far/away"]["caller_status"] == "unknown"
+               and by_ep["/api/far/away"]["caller_api"] is None
+               and am["caller_paired"] == 1 and am["caller_unknown"] == 1,
+               s, f"paired={am['caller_paired']} unknown={am['caller_unknown']} "
+                  f"max_dist={am['max_caller_distance']}")
+
+        # (3) bundle-scan: pola METHOD /api/... + decoy pesan error
+        method_js = os.path.join(td, "method-paths.js")
+        open(method_js, "w").write(
+            "const a=`GET /api/items/:id`;"
+            'const b="POST /api/items";'
+            "const c='DELETE /api/items/:id/held-secrets/refuse';"
+            "const decoy=`GET /api/me did not answer`;"
+            'const plain="/api/plain";'
+            "const dyn=`/api/items/${id}`;")
+        rc, out, _, s = timed([PY, f"{HERE}/bundle-scan.py", method_js,
+                               "--max", "50"])
+        scan = json.loads(out)
+        mp = scan["findings"]["api_method_paths"]
+        vals = {x["value"] for x in mp["samples"]}
+        record("bundle-scan METHOD /api paths",
+               mp["unique"] == 3
+               and vals == {"GET /api/items/:id", "POST /api/items",
+                            "DELETE /api/items/:id/held-secrets/refuse"}
+               and scan["findings"]["api_dynamic_paths"]["unique"] == 1,
+               s, f"method_unique={mp['unique']} vals={sorted(vals)}")
+
+        # (4) apimap korelasi callsite: wrapper VERIFIED, definisi
+        # INFERRED, literal koleksi UNKNOWN (uji nyata make.fun)
+        corr_js = os.path.join(td, "corr.js")
+        open(corr_js, "w").write(
+            "const a=()=>R(`GET /api/items/:id`,{signal:1});"
+            "const b=()=>z(`POST /api/items`,{});"
+            "var pl=`/api/discord/cta`;"
+            "const s=new Set([`GET /api/only/in/set`]);")
+        rc, out, _, s = timed([PY, f"{HERE}/semantic.py", "apimap", corr_js])
+        am = json.loads(out)
+        by_ep = {e["endpoint"]: e for e in am["endpoints"]}
+        record("apimap korelasi VERIFIED/INFERRED/UNKNOWN",
+               by_ep["GET /api/items/:id"]["correlation"] == "VERIFIED"
+               and by_ep["GET /api/items/:id"]["caller_api"] == "R"
+               and by_ep["POST /api/items"]["correlation"] == "VERIFIED"
+               and by_ep["/api/discord/cta"]["correlation"] == "INFERRED"
+               and by_ep["GET /api/only/in/set"]["correlation"] == "UNKNOWN",
+               s, f"counts={am['correlation_counts']} "
+                  f"median_verified={am['verified_median_caller_distance']}")
+
+        # (5) bundle nyata make.fun bila tersedia (fixture lokal,
+        # tidak di-commit): taint tidak crash, method recall, korelasi
+        real_bundle = os.environ.get(
+            "REA_REAL_BUNDLE",
+            os.path.expanduser(
+                "~/workspace/rea/uji-nyata-20261216/app.js"))
+        if os.path.isfile(real_bundle):
+            rc1, out1, _, s1 = timed([PY, f"{HERE}/dataflow.py", "js",
+                                      real_bundle], timeout=300)
+            rc2, out2, _, s2 = timed([PY, f"{HERE}/bundle-scan.py",
+                                      real_bundle, "--max", "5"])
+            rc3, out3, _, s3 = timed([PY, f"{HERE}/semantic.py",
+                                      "apimap", real_bundle])
+            df, scan, am = json.loads(out1), json.loads(out2), json.loads(out3)
+            mp = scan["findings"]["api_method_paths"]["unique"]
+            record("bundle nyata make.fun (taint+scan+apimap)",
+                   rc1 == 0 and mp >= 120
+                   and am["correlation_counts"]["VERIFIED"] >= 100
+                   and (am["verified_median_caller_distance"] or 999) <= 10,
+                   s1 + s2 + s3,
+                   f"taint_rc={rc1} method_unique={mp} "
+                   f"verified={am['correlation_counts']['VERIFIED']} "
+                   f"median_dist={am['verified_median_caller_distance']}")
+
         if not args.skip_binary:
             smoke = os.path.join(td, "smoke_stripped")
             rc, _, err, s = timed(["gcc", "-O2", "-o", smoke,
