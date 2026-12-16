@@ -167,6 +167,73 @@ def main():
             ch = json.loads(out)
             record("dataflow chain input->output", ch["verdict"] == "LULUS", s,
                    f"seq={ch['enter_sequence']} out={ch['output_value']}")
+
+            # --- Arsitektur flowchart: 4 komponen baru ---
+            rc, out, _, s = timed([PY, f"{HERE}/architecture.py",
+                                   "controller", "--isolation-json",
+                                   '{"passed": false}'])
+            ctl = json.loads(out)
+            record("security controller menolak isolasi gagal",
+                   rc == 2 and ctl["decision"] == "STATIC_ONLY"
+                   and not ctl["allowed"], s,
+                   f"decision={ctl['decision']} failed={ctl['failed_checks']}")
+
+            store = d["evidence_store"]["store_dir"]
+            rc, out, _, s = timed([PY, f"{HERE}/architecture.py",
+                                   "verify-store", store])
+            ver1 = json.loads(out)
+            ev2_dir = os.path.join(td, "ev2")
+            rc2, out2, _, s2 = timed([PY, f"{HERE}/dynamic.py", "run", dyn,
+                                      "--strace", "--evidence-dir", ev2_dir,
+                                      "--callgraph", cg, "--",
+                                      gt["c_sample"]["input"]])
+            d2 = json.loads(out2)
+            rc, out, _, s = timed([PY, f"{HERE}/architecture.py",
+                                   "verify-store",
+                                   d2["evidence_store"]["store_dir"]])
+            ver2 = json.loads(out)
+            record("evidence store reproducible",
+                   ver1["verdict"] == ver2["verdict"] == "LULUS"
+                   and ver1["run_id"] == ver2["run_id"]
+                   and ver1["target_sha256"] == ver2["target_sha256"],
+                   s + s2, f"run_id={ver1['run_id']} artefak={ver1['artifacts']}")
+
+            fb = d["feedback"]
+            record("feedback loop anotasi ground truth",
+                   sorted(fb["confirmed_executed"]) ==
+                   sorted(gt["c_sample"]["executed_functions"])
+                   and fb["dead_candidates"] ==
+                   gt["c_sample"]["never_executed"]
+                   and any(a["function"] == "unused_dead" and
+                           a["annotation"] == "dead_candidate"
+                           for a in fb["annotations"]), 0,
+                   f"confirmed={len(fb['confirmed_executed'])} "
+                   f"dead={fb['dead_candidates']}")
+
+            bad = os.path.join(td, "laporan-tanpa-bukti.md")
+            open(bad, "w").write(
+                "# Laporan\n\n## PASTI\n\n- Fungsi main berjalan.\n\n"
+                "## DUGAAN\n\n- Mungkin dead code.\n\n"
+                "## BELUM DIKONFIRMASI\n\n- Jalur lain.\n")
+            rc, out, _, s = timed([PY, f"{HERE}/architecture.py",
+                                   "validate", "--report", bad,
+                                   "--store", store])
+            val = json.loads(out)
+            good = os.path.join(td, "laporan-verified.md")
+            rcg, outg, _, sg = timed([PY, f"{HERE}/dynamic.py", "run", dyn,
+                                      "--strace", "--evidence-dir",
+                                      os.path.join(td, "ev3"),
+                                      "--callgraph", cg,
+                                      "--report", good, "--",
+                                      gt["c_sample"]["input"]])
+            dg = json.loads(outg)
+            record("report validator tolak tanpa bukti, terima berbukti",
+                   rc == 1 and val["verdict"] == "GAGAL" and val["errors"]
+                   and rcg == 0
+                   and dg["report_validation"]["verdict"] == "LULUS"
+                   and os.path.isfile(good), s + sg,
+                   f"tolak={len(val['errors'])} error "
+                   f"terima={dg['report_validation']['pasti_bullets']} klaim")
         else:
             record("dynamic C sandbox+strace+korelasi", False, s,
                    f"gcc gagal: {err[:150]}")
