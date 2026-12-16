@@ -122,6 +122,90 @@ def main():
         else:
             record("sandbox bwrap isolasi", False, s, f"gcc gagal: {err[:150]}")
 
+        # --- Phase 2: dynamic runner + data flow (ground truth) ---
+        gt = json.load(open(f"{HERE}/contoh-dynamic/ground-truth.json"))
+        dyn = os.path.join(td, "dataflow")
+        rc, _, err, s = timed(["gcc", "-O0", "-fno-inline",
+                               "-finstrument-functions", "-o", dyn,
+                               f"{HERE}/contoh-dynamic/dataflow.c",
+                               f"{HERE}/contoh-dynamic/hooks.c"])
+        if rc == 0:
+            cg = os.path.join(td, "cg.json")
+            nodes = [{"name": n} for n in
+                     gt["c_sample"]["executed_functions"] +
+                     gt["c_sample"]["never_executed"]]
+            json.dump({"nodes": nodes,
+                       "static_edges": gt["c_sample"]["static_edges"]},
+                      open(cg, "w"))
+            ev_dir, ev_json = os.path.join(td, "ev"), os.path.join(td, "ev.json")
+            rc, out, err, s = timed([PY, f"{HERE}/dynamic.py", "run", dyn,
+                                     "--strace", "--evidence-dir", ev_dir,
+                                     "--callgraph", cg, "--benchmark", "3",
+                                     "--out", ev_json, "--",
+                                     gt["c_sample"]["input"]])
+            d = json.loads(out)
+            want = set(gt["c_sample"]["executed_functions"])
+            got = set(d["executed_functions"])
+            fp, fn = len(got - want), len(want - got)
+            corr = d["correlation"]
+            ok = (rc == 0 and d["isolation"]["passed"] and fp == 0 and fn == 0
+                  and corr["never_executed_candidates"] ==
+                  gt["c_sample"]["never_executed"]
+                  and len(corr["edges_confirmed_runtime"]) ==
+                  len(gt["c_sample"]["static_edges"])
+                  and d["strace"]["connect_attempts"] == []
+                  and "/evidence/out.txt" in d["strace"]["files_opened_ok"])
+            record("dynamic C sandbox+strace+korelasi", ok, s,
+                   f"executed={sorted(got)} FP={fp} FN={fn} "
+                   f"overhead_ratio={d['overhead']['ratio']}")
+            rc, out, _, s = timed([PY, f"{HERE}/dataflow.py", "chain", ev_json,
+                                   "--expected",
+                                   gt["c_sample"]["expected_output"],
+                                   "--sequence",
+                                   ",".join(gt["c_sample"]
+                                            ["executed_functions"])])
+            ch = json.loads(out)
+            record("dataflow chain input->output", ch["verdict"] == "LULUS", s,
+                   f"seq={ch['enter_sequence']} out={ch['output_value']}")
+        else:
+            record("dynamic C sandbox+strace+korelasi", False, s,
+                   f"gcc gagal: {err[:150]}")
+
+        rc, out, _, s = timed([PY, f"{HERE}/dataflow.py", "js",
+                               f"{HERE}/contoh-dynamic/app.js"])
+        df = json.loads(out)
+        sinks = sorted(f["sink"] for f in df["tainted_sinks"])
+        decoy_fp = sum(1 for f in df["flows"]
+                       if f["expr"] == gt["js_sample"]["decoy_not_tainted"]
+                       and f["tainted"])
+        record("dataflow JS taint antar-fungsi",
+               sinks == sorted(gt["js_sample"]["taint_sinks"]) and decoy_fp == 0,
+               s, f"sinks={sinks} decoy_FP={decoy_fp}")
+
+        ev_js = os.path.join(td, "evjs")
+        rc, out, err, s = timed([PY, f"{HERE}/dynamic.py", "run-js",
+                                 f"{HERE}/contoh-dynamic/app.js",
+                                 "--evidence-dir", ev_js])
+        d = json.loads(out)
+        got = {f for f in d["executed_functions"]
+               if f in gt["js_sample"]["executed_functions"] +
+               gt["js_sample"]["never_executed"]}
+        record("dynamic JS cpu-prof sandbox",
+               rc == 0 and got == set(gt["js_sample"]["executed_functions"]),
+               s, f"executed={sorted(got)}")
+
+        sleep_src = os.path.join(td, "sleep.c")
+        open(sleep_src, "w").write(
+            "#include <unistd.h>\nint main(void){sleep(30);return 0;}\n")
+        sleep_bin = os.path.join(td, "sleepbin")
+        timed(["gcc", "-O2", "-o", sleep_bin, sleep_src])
+        rc, out, _, s = timed([PY, f"{HERE}/dynamic.py", "run", sleep_bin,
+                               "--evidence-dir", os.path.join(td, "evsleep"),
+                               "--timeout", "2"])
+        d = json.loads(out)
+        record("dynamic batas timeout", d["timed_out"] and s < 10, s,
+               f"exit={d['exit_code']} secs={d['seconds']}")
+
         if not args.skip_binary:
             smoke = os.path.join(td, "smoke_stripped")
             rc, _, err, s = timed(["gcc", "-O2", "-o", smoke,
