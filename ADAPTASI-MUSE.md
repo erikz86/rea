@@ -4,7 +4,7 @@
 > Repo fork: https://github.com/erikz86/rea (publik).
 > Kode upstream TIDAK diubah — semua tambahan ada di folder `muse/`,
 > file ini, dan satu seksi penunjuk di `README.md`.
-> Total tambahan terdaftar: 13 file, 65720 byte (di luar file ini).
+> Total tambahan terdaftar: 18 file, 86279 byte (di luar file ini).
 
 ## Apa ini
 
@@ -30,6 +30,11 @@ dan aturan pakai defensif (belajar + audit + lapor resmi — bukan merusak).
 | `muse/contoh-smoke-test/README.md` | 1760 | **Cara build + hasil diharapkan** untuk contoh di atas (gcc, output add=42 magic=45 grade=GOOD, angka REA yang harus cocok). |
 | `muse/LAPORAN-template.md` | 5529 | **Template laporan hasil analisis.** PASTI / DUGAAN / BELUM DIKONFIRMASI + batas + vonis + bukti. |
 | `muse/README-MUSE.md` | 3214 | **Status kemampuan fork.** Alur terbukti + hasil smoke test 16 Des 2026 (binary normal, stripped 21/21 written 15 failed 0, bundle-scan 300/300) + batas jujur. |
+| `muse/env-check.py` | 3805 | **Environment check otomatis.** `python3 muse/env-check.py`: REA, JDK 25+, Ghidra, Python, gcc, bwrap, CPU/RAM/disk — JSON + verdict SIAP/BELUM SIAP. |
+| `muse/semantic.py` | 5652 | **Lapisan semantik awal.** `callgraph <dir_decompiled>` (edge caller->callee berbukti file) dan `apimap <bundle.js>` (endpoint->caller API + fungsi terdekat, offset). Statis, tanpa eksekusi. |
+| `muse/regression.py` | 6980 | **Suite regresi + benchmark.** env-check, bundle-scan FP/FN ground truth, semantic, validate-report, isolasi sandbox, analyze-safe stripped — JSON pass/fail + detik. |
+| `muse/GAP-ANALYSIS.md` | 1930 | **Peta gap vs Master Directive.** Status 10 kemampuan PASTI/DUGAAN/BELUM + prioritas tahap berikutnya. |
+| `muse/SANDBOX-DYNAMIC.md` | 1804 | **Desain sandbox dynamic.** unshare+bwrap terverifikasi tes (tanpa jaringan/home/env), syarat sebelum menjalankan target. |
 | `muse/.gitignore` | 137 | **Abaikan muse/logs/** (hasil analisis lokal, bisa besar, tidak di-commit). |
 | `ADAPTASI-MUSE.md` | — | **File ini.** Daftar seluruh tambahan fork + fungsi dan kegunaannya. |
 
