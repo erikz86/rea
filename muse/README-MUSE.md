@@ -48,6 +48,12 @@ Tahap 1 Master Directive: environment check
 benchmark `python3 muse/regression.py`, peta gap
 [`GAP-ANALYSIS.md`](GAP-ANALYSIS.md), sandbox dynamic terverifikasi
 [`SANDBOX-DYNAMIC.md`](SANDBOX-DYNAMIC.md).
+Phase 2 Dynamic + Data Flow: `python3 muse/dynamic.py run|run-js
+<target> --strace --evidence-dir DIR --report laporan.md` (sandbox,
+probe isolasi tiap eksekusi, strace/instrumentasi/cpu-prof, korelasi
+callgraph, overhead), `python3 muse/dataflow.py js|chain ...` (taint
+antar-fungsi + verifikasi input->output), sampel ground truth
+[`contoh-dynamic/`](contoh-dynamic/). Regresi 11/11 tanpa binary.
 
 ### Status kemampuan (smoke test 16 Des 2026)
 
