@@ -100,6 +100,17 @@ else
   fail "terlalu pendek: $WORDS kata (minimal 200 kata)"
 fi
 
+# ---------- 6. Reproducibility ----------
+echo "-- Reproducibility --"
+if grep -qiE "sha256|evidence_id|ev_[0-9a-f]{16}" "$REPORT"; then
+  ok "ada penanda reproduksi (sha256/evidence_id)"
+else
+  warn "tidak ada sha256/evidence_id — hasil sulit direproduksi"
+fi
+if grep -qE "\b[0-9a-fA-F]{64}\b" "$REPORT"; then
+  warn "ada hex 64 karakter — pastikan itu hash, bukan private key"
+fi
+
 # ---------- Ringkasan ----------
 echo "== Ringkasan: errors=$ERRORS warnings=$WARNINGS =="
 if [ "$ERRORS" -gt 0 ]; then
