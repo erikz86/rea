@@ -42,6 +42,12 @@ validasi manifest): `./muse/analyze-safe.sh <target>`. Pemulihan:
 `./muse/recovery.sh help`. Quality gate laporan:
 `./muse/validate-report.sh <laporan.md>`. Inventaris bundle JS
 minified tanpa eksekusi: `python3 muse/bundle-scan.py <bundle.js>`.
+Tahap 1 Master Directive: environment check
+`python3 muse/env-check.py`, lapisan semantik
+`python3 muse/semantic.py callgraph|apimap <target>`, suite regresi +
+benchmark `python3 muse/regression.py`, peta gap
+[`GAP-ANALYSIS.md`](GAP-ANALYSIS.md), sandbox dynamic terverifikasi
+[`SANDBOX-DYNAMIC.md`](SANDBOX-DYNAMIC.md).
 
 ### Status kemampuan (smoke test 16 Des 2026)
 
