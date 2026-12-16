@@ -40,5 +40,17 @@ analysis DILARANG sampai isolasi terbukti lagi — kembali ke static.
 5. Hasil runtime dicatat sebagai bukti terpisah dari hasil statis,
    dibedakan PASTI/DUGAAN/BELUM DIKONFIRMASI di laporan.
 
-Belum dibangun (tahap 2): runner dynamic umum + tracing syscall
-(strace di dalam sandbox) untuk runtime behavior analysis.
+## Phase 2 — Dynamic Analysis Engine (16 Des 2026)
+
+`muse/dynamic.py` runner umum: probe isolasi sebelum TIAP eksekusi
+(gagal = batal, kembali static), prlimit CPU/AS/fsize/nproc + timeout,
+satu-satunya writable /evidence (bind direktori bukti), strace -f -tt
+(syscall+pid+timestamp — observasi syscall, bukan logika internal),
+events instrumentasi GCC -finstrument-functions (hooks.c), node
+--cpu-prof untuk JS, korelasi runtime vs callgraph statis, benchmark
+overhead plain vs strace, laporan gabungan Static+Dynamic.
+`muse/dataflow.py`: taint JS antar-fungsi (source->param/return->sink)
++ verifikasi chain input->urutan fungsi->output dari bukti dynamic.
+Sampel ground truth: `muse/contoh-dynamic/`. Regresi 11/11
+(--skip-binary) termasuk FP/FN runtime 0, decoy taint FP 0, batas
+timeout terbukti membunuh target tidur 30 dtk di 2 dtk.
