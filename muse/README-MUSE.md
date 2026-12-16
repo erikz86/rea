@@ -112,6 +112,16 @@ Verified Report yang lulus validator (klaim PASTI wajib rujukan bukti
   grep 170/49, python3.12 8,0 MB 11.416 internal/1.734 jalan
   (--max-hits 1, 0,15 dtk di sandbox), bash tree fork+exec true.
   Regresi penuh 26/26 LULUS.
+- Real-world bundle fix (16 Des 2026, bundle publik make.fun
+  1,86 MB, regression case permanen): taint JS crash RecursionError
+  diperbaiki guard siklus+kedalaman+recovery per assignment, hasil
+  parsial ditandai completeness; bundle-scan pola METHOD /api
+  (123 unik di app.js, 137 unik 4 file, recall 136/137 vs daftar
+  manual) + template dinamis; apimap korelasi callsite
+  VERIFIED/INFERRED/UNKNOWN + confidence (method endpoint 109/123
+  VERIFIED, median jarak caller 146.004 -> 2 byte). Regresi 31 tes
+  (30/31 run pertama, analyze-safe gagal transien cleanup Ghidra,
+  retry standalone LULUS).
 
 **DUGAAN:**
 
