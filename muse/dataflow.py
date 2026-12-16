@@ -75,21 +75,43 @@ def parse_functions(text):
                        "body_offset": m.end()}
     return funcs
 
+MAX_EXPR = 4000        # ekspresi lebih panjang dipotong (dihitung di limits)
+MAX_ASSIGNMENTS = 200000
+MAX_EXPR_DEPTH = 6     # kedalaman mengikuti return antar-fungsi
+
 def js_taint(path):
     text = open(path, errors="replace").read()
-    funcs = parse_functions(text)
-    # scope: nama scope -> {var: asal taint}
+    errors, truncated = [], 0
+    def note_error(where, exc):
+        if len(errors) < 20:
+            errors.append({"where": where, "error": type(exc).__name__,
+                           "detail": str(exc)[:120]})
+    try:
+        funcs = parse_functions(text)
+    except Exception as e:  # recovery: lanjut tanpa peta fungsi
+        note_error("parse_functions", e); funcs = {}
     scopes = {"<global>": {}}
     for name in funcs:
         scopes[name] = {}
+    # scope_of via bisect (bundle besar: ribuan fungsi x puluhan ribu
+    # assignment; pemindaian linear per assignment terlalu lambat)
+    import bisect
+    _sorted = sorted(funcs.items(), key=lambda kv: kv[1]["offset"])
+    _offs = [f["offset"] for _, f in _sorted]
     def scope_of(offset):
-        best = "<global>"
-        for name, f in funcs.items():
-            if f["offset"] <= offset and (best == "<global>" or
-                                          f["offset"] > funcs[best]["offset"]):
-                best = name
-        return best
-    def expr_taint(expr, scope):
+        i = bisect.bisect_right(_offs, offset) - 1
+        return _sorted[i][0] if i >= 0 else "<global>"
+    # Akar crash bundle nyata (make.fun 1,86 MB): expr_taint rekursif
+    # mengikuti return callee tanpa guard; fungsi rekursif/saling
+    # rekursif (dan tabrakan nama minified) -> RecursionError.
+    # Guard: batas kedalaman + himpunan callee yang sedang ditelusuri.
+    limits = {"max_expr_depth": MAX_EXPR_DEPTH, "max_expr_chars": MAX_EXPR,
+              "depth_truncations": 0, "cycle_skips": 0,
+              "oversized_expr_truncations": 0}
+    def expr_taint(expr, scope, depth=0, seen=frozenset()):
+        if len(expr) > MAX_EXPR:
+            limits["oversized_expr_truncations"] += 1
+            expr = expr[:MAX_EXPR]
         for sname, pat in SOURCES:
             if pat.search(expr):
                 return f"source:{sname}"
@@ -100,61 +122,89 @@ def js_taint(path):
                 return scopes["<global>"][var]
         for cm in CALL.finditer(expr):
             callee = cm.group(1)
+            if callee in funcs and callee in seen:
+                limits["cycle_skips"] += 1
+                continue
+            if callee in funcs and depth >= MAX_EXPR_DEPTH:
+                limits["depth_truncations"] += 1
+                continue
             if callee in funcs:
-                for rm in re.finditer(r"return\s+([^;]+);", funcs[callee]["body"]):
-                    t = expr_taint(rm.group(1), callee)
+                body = funcs[callee]["body"]
+                for rm in re.finditer(r"return\s+([^;]+);", body):
+                    t = expr_taint(rm.group(1), callee, depth + 1,
+                                   seen | {callee})
                     if t:
                         return t
-                # return ekspresi arrow tanpa kurung kurawal
-                if "return" not in funcs[callee]["body"]:
-                    t = expr_taint(funcs[callee]["body"], callee)
+                if "return" not in body:
+                    t = expr_taint(body, callee, depth + 1, seen | {callee})
                     if t:
                         return t
         return None
 
-    assignments = [(m.start(), m.group(1), m.group(2)) for m in ASSIGN.finditer(text)]
+    assignments = [(m.start(), m.group(1), m.group(2))
+                   for m in ASSIGN.finditer(text)]
+    if len(assignments) > MAX_ASSIGNMENTS:
+        truncated += len(assignments) - MAX_ASSIGNMENTS
+        assignments = assignments[:MAX_ASSIGNMENTS]
+    stmt_calls = [(m.start(), m.group(1), m.group(2))
+                  for m in CALL.finditer(text) if m.group(1) in funcs]
     for _ in range(12):  # fixpoint
         changed = False
         for off, var, expr in assignments:
-            scope = scope_of(off)
-            t = expr_taint(expr, scope)
-            if t and scopes[scope].get(var) != t:
-                scopes[scope][var] = t; changed = True
-            # argumen tainted -> param callee tainted (antar-fungsi)
-            for cm in CALL.finditer(expr):
-                callee = cm.group(1)
-                if callee in funcs:
-                    args = [a.strip() for a in cm.group(2).split(",")]
-                    for param, arg in zip(funcs[callee]["params"], args):
-                        t2 = expr_taint(arg, scope)
-                        if t2 and scopes[callee].get(param) != t2:
-                            scopes[callee][param] = t2; changed = True
-        # panggilan statement (bukan assignment)
-        for cm in CALL.finditer(text):
-            callee = cm.group(1)
-            if callee in funcs:
-                scope = scope_of(cm.start())
-                args = [a.strip() for a in cm.group(2).split(",")]
+            try:
+                scope = scope_of(off)
+                t = expr_taint(expr, scope)
+                if t and scopes[scope].get(var) != t:
+                    scopes[scope][var] = t; changed = True
+                for cm in CALL.finditer(expr[:MAX_EXPR]):
+                    callee = cm.group(1)
+                    if callee in funcs:
+                        args = [a.strip() for a in cm.group(2).split(",")]
+                        for param, arg in zip(funcs[callee]["params"], args):
+                            t2 = expr_taint(arg, scope)
+                            if t2 and scopes[callee].get(param) != t2:
+                                scopes[callee][param] = t2; changed = True
+            except Exception as e:  # recovery per assignment/fungsi
+                note_error(f"assignment@{off}", e)
+        for off, callee, argstr in stmt_calls:
+            try:
+                scope = scope_of(off)
+                args = [a.strip() for a in argstr.split(",")]
                 for param, arg in zip(funcs[callee]["params"], args):
                     t2 = expr_taint(arg, scope)
                     if t2 and scopes[callee].get(param) != t2:
                         scopes[callee][param] = t2; changed = True
+            except Exception as e:
+                note_error(f"call@{off}", e)
         if not changed:
             break
 
     flows = []
     for sname, pat in SINKS:
         for m in pat.finditer(text):
-            scope = scope_of(m.start())
-            t = expr_taint(m.group(1), scope)
+            try:
+                scope = scope_of(m.start())
+                t = expr_taint(m.group(1), scope)
+            except Exception as e:
+                note_error(f"sink {sname}@{m.start()}", e)
+                scope, t = "<global>", None
             flows.append({"sink": sname, "offset": m.start(), "scope": scope,
                           "tainted": bool(t), "origin": t,
                           "expr": m.group(1).strip()[:80]})
+    complete = (not errors and not truncated
+                and not limits["depth_truncations"]
+                and not limits["oversized_expr_truncations"])
     return {"mode": "js-taint", "file": path,
             "functions": {n: f["params"] for n, f in funcs.items()},
             "tainted_vars": {s: v for s, v in scopes.items() if v},
             "flows": flows,
             "tainted_sinks": [f for f in flows if f["tainted"]],
+            "limits": limits,
+            "completeness": {"complete": complete, "errors": errors,
+                             "truncated_assignments": truncated,
+                             "assignments": len(assignments),
+                             "note": "complete=false berarti hasil PARSIAL; "
+                                     "jangan klaim lengkap."},
             "note": "Regex taint ringan; aliasing/objek kompleks & eval "
                     "dinamis di luar jangkauan. Verifikasi dari offset."}
 
