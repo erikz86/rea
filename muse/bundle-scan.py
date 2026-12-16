@@ -15,6 +15,16 @@ from collections import Counter
 PATTERNS = {
     "urls": re.compile(r"https?://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]+"),
     "api_paths": re.compile(r"""["'`](/api/[A-Za-z0-9._~!$&'()*+,;=:@%/?#-]*)["'`]"""),
+    # Pola API-client terpusat: "GET /api/..." (uji nyata make.fun:
+    # 125 unik terlewat scanner lama yang hanya menangkap 42 path polos).
+    # Path wajib /api/ agar prosa "GET /home" tidak jadi FP.
+    # Quote penutup wajib tepat sesudah path supaya pesan error seperti
+    # `GET /api/me did not answer` tidak ikut terhitung endpoint.
+    "api_method_paths": re.compile(
+        r"""["'`](GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) """
+        r"""(/api/[A-Za-z0-9._~!$&'()*+,;=:@%/?#{}-]*)["'`]"""),
+    # Template dinamis: `/api/items/${id}/x` (nilai mentah, ${} utuh)
+    "api_dynamic_paths": re.compile(r"`(/api/[^`]*\$\{[^`]*)`"),
     "fetch_calls": re.compile(r"\b(fetch|axios|XMLHttpRequest|WebSocket)\b"),
     "eval_like": re.compile(r"\b(eval|Function|setTimeout|setInterval)\s*\("),
     "storage": re.compile(r"\b(localStorage|sessionStorage|indexedDB|document\.cookie)\b"),
@@ -24,6 +34,12 @@ PATTERNS = {
     "strings_long": re.compile(r"""["'`]([^"'`\\\n]{40,200})["'`]"""),
 }
 SECRET_HINT = re.compile(r"(private.?key|seed|mnemonic|password|api[_-]?key|secret|token)", re.I)
+# Kategori path API adalah template rute, bukan nilai secret: kata
+# "secret" di segmen path (mis. /held-secrets/refuse) bukan alasan
+# menyembunyikan endpoint. Yang tetap disaring: kredensial tertanam
+# sebagai query/assignment, mis. /api/x?token=....
+SECRET_VALUE_HINT = re.compile(r"(token|api[_-]?key|secret|password)\s*=", re.I)
+API_CATEGORIES = {"api_paths", "api_method_paths", "api_dynamic_paths"}
 
 def scan(path, max_items):
     data = open(path, "rb").read()
@@ -39,17 +55,23 @@ def scan(path, max_items):
         "note": "Inventaris statis; verifikasi temuan dari konteks offset. Nilai yang terindikasi secret tidak ditampilkan.",
     }
     for name, pat in PATTERNS.items():
+        hint = SECRET_VALUE_HINT if name in API_CATEGORIES else SECRET_HINT
         hits, seen = [], Counter()
         for m in pat.finditer(text):
-            val = m.group(1) if m.groups() and m.group(1) else m.group(0)
+            if name == "api_method_paths":
+                val = f"{m.group(1)} {m.group(2)}"
+            elif m.groups() and m.group(1):
+                val = m.group(1)
+            else:
+                val = m.group(0)
             seen[val] += 1
-            if len(hits) < max_items and not SECRET_HINT.search(val):
+            if len(hits) < max_items and not hint.search(val):
                 hits.append({"value": val[:200], "offset": m.start()})
         result["findings"][name] = {
             "total": sum(seen.values()),
             "unique": len(seen),
             "top": [{"value": v[:200], "count": c} for v, c in seen.most_common(10)
-                    if not SECRET_HINT.search(v)],
+                    if not hint.search(v)],
             "samples": hits,
         }
     result["secret_hint_mentions"] = len(SECRET_HINT.findall(text))
